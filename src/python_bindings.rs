@@ -3,9 +3,14 @@
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use pyo3::wrap_pyfunction;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use crate::{
+    actions::{apply_action, Action},
     deck::Deck,
     game::Game,
     models::{Ability, Attack, Card, EnergyType, PlayedCard},
@@ -859,6 +864,165 @@ pub fn py_simulate(
     })
 }
 
+/// Python wrapper for Action.
+///
+/// `Action` derives only `Clone + PartialEq`, but its three fields (`usize`,
+/// `SimpleAction`, `bool`) are all `Hash`, so we hash them individually rather
+/// than changing the upstream derive. Hashing matters because tree searches
+/// key child nodes by action.
+#[pyclass(name = "Action")]
+#[derive(Clone)]
+pub struct PyAction {
+    pub(crate) action: Action,
+}
+
+#[pymethods]
+impl PyAction {
+    /// The player this action belongs to.
+    #[getter]
+    fn actor(&self) -> usize {
+        self.action.actor
+    }
+
+    /// Whether this action resolves a pending effect rather than starting one.
+    #[getter]
+    fn is_stack(&self) -> bool {
+        self.action.is_stack
+    }
+
+    /// Stable textual identity of the underlying `SimpleAction`, for logging
+    /// and for building a flat action index on the Python side.
+    #[getter]
+    fn key(&self) -> String {
+        format!("{:?}", self.action.action)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Action(actor={}, {:?})",
+            self.action.actor, self.action.action
+        )
+    }
+
+    fn __eq__(&self, other: &PyAction) -> bool {
+        self.action == other.action
+    }
+
+    fn __hash__(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.action.actor.hash(&mut hasher);
+        self.action.action.hash(&mut hasher);
+        self.action.is_stack.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// A driveable environment: owns a `State` and its RNG, and nothing else.
+///
+/// `PyGame` runs simulations - `play()` plays to completion, and `play_tick()`
+/// lets the Rust-side `Player` choose the move and returns a formatted string.
+/// `PyEnv` instead lets the caller enumerate legal actions, apply a chosen one,
+/// and restore an earlier position, which is what a tree search needs.
+///
+/// It deliberately skips `Game` and the `Player` trait. Every action is chosen
+/// externally, so the player machinery is unused, and avoiding `Game` also
+/// avoids threading its event-handler lifetime through the binding.
+#[pyclass(unsendable, name = "Env")]
+pub struct PyEnv {
+    state: State,
+    rng: StdRng,
+}
+
+#[pymethods]
+impl PyEnv {
+    #[new]
+    #[pyo3(signature = (deck_a_path, deck_b_path, seed))]
+    fn new(deck_a_path: &str, deck_b_path: &str, seed: u64) -> PyResult<Self> {
+        let deck_a = Deck::from_file(deck_a_path).map_err(|e| {
+            PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to load deck A: {}", e))
+        })?;
+        let deck_b = Deck::from_file(deck_b_path).map_err(|e| {
+            PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to load deck B: {}", e))
+        })?;
+        let mut rng = StdRng::seed_from_u64(seed);
+        let state = State::initialize(&deck_a, &deck_b, &mut rng);
+        Ok(PyEnv { state, rng })
+    }
+
+    /// `(acting player, legal actions)`. The list is empty only when the game
+    /// is over.
+    fn legal_actions(&self) -> (usize, Vec<PyAction>) {
+        if self.state.is_game_over() {
+            return (self.state.current_player, Vec::new());
+        }
+        let (actor, actions) = self.state.generate_possible_actions();
+        (
+            actor,
+            actions
+                .into_iter()
+                .map(|action| PyAction { action })
+                .collect(),
+        )
+    }
+
+    fn apply(&mut self, action: &PyAction) {
+        apply_action(&mut self.rng, &mut self.state, &action.action);
+    }
+
+    fn is_over(&self) -> bool {
+        self.state.is_game_over()
+    }
+
+    fn result(&self) -> Option<PyGameOutcome> {
+        self.state.winner.map(|outcome| outcome.into())
+    }
+
+    /// A restorable copy of the current position.
+    fn snapshot(&self) -> PyState {
+        PyState {
+            state: self.state.clone(),
+        }
+    }
+
+    fn restore(&mut self, snap: &PyState) {
+        self.state = snap.state.clone();
+    }
+
+    /// Reseed the RNG, resampling future chance outcomes without touching the
+    /// board. Used to sample one determinized world per search iteration.
+    fn reseed(&mut self, seed: u64) {
+        self.rng = StdRng::seed_from_u64(seed);
+    }
+
+    /// The full current state. Callers are responsible for not showing one
+    /// player the other's hidden information.
+    #[getter]
+    fn state(&self) -> PyState {
+        PyState {
+            state: self.state.clone(),
+        }
+    }
+
+    #[getter]
+    fn turn_count(&self) -> u8 {
+        self.state.turn_count
+    }
+
+    #[getter]
+    fn current_player(&self) -> usize {
+        self.state.current_player
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Env(turn={}, current_player={}, game_over={})",
+            self.state.turn_count,
+            self.state.current_player,
+            self.state.is_game_over()
+        )
+    }
+}
+
 /// Get available player types
 #[pyfunction]
 pub fn get_player_types() -> HashMap<String, String> {
@@ -886,6 +1050,8 @@ pub fn deckgym(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyState>()?;
     m.add_class::<PyGameOutcome>()?;
     m.add_class::<PySimulationResults>()?;
+    m.add_class::<PyAction>()?;
+    m.add_class::<PyEnv>()?;
     m.add_function(wrap_pyfunction!(py_simulate, m)?)?;
     m.add_function(wrap_pyfunction!(get_player_types, m)?)?;
     Ok(())
