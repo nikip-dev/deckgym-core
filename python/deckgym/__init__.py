@@ -11,6 +11,10 @@ from .deckgym import (
     PySimulationResults as SimulationResults,
     py_simulate as simulate,
     get_player_types,
+    # Environment API. These set `name` in their #[pyclass] attribute, so they
+    # are already exported under their final names.
+    Action,
+    Env,
 )
 
 __all__ = [
@@ -26,4 +30,6 @@ __all__ = [
     "SimulationResults",
     "simulate",
     "get_player_types",
+    "Action",
+    "Env",
 ]
