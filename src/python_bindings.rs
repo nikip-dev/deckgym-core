@@ -620,6 +620,70 @@ impl PyState {
             .collect())
     }
 
+    // --- mutation, for reconstructing an observed position ---------------------
+    //
+    // Search needs to start from a board that was seen rather than one the
+    // engine happened to deal. These let a caller build that position, then
+    // hand it back with `Env.restore`.
+
+    /// Place Pokemon on both boards. Index 0 is active, 1-3 the bench.
+    fn set_board(&mut self, player_0: Vec<PyPlayedCard>, player_1: Vec<PyPlayedCard>) {
+        self.state.set_board(
+            player_0.into_iter().map(|c| c.played_card).collect(),
+            player_1.into_iter().map(|c| c.played_card).collect(),
+        );
+    }
+
+    fn set_points(&mut self, player_0: u8, player_1: u8) {
+        self.state.points = [player_0, player_1];
+    }
+
+    fn set_turn_count(&mut self, turn_count: u8) {
+        self.state.turn_count = turn_count;
+    }
+
+    fn set_current_player(&mut self, player: usize) -> PyResult<()> {
+        if player > 1 {
+            return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
+                "Player index must be 0 or 1",
+            ));
+        }
+        self.state.current_player = player;
+        Ok(())
+    }
+
+    /// Replace a player's hand. Lines are decklist lines without the count.
+    fn set_hand(&mut self, player: usize, card_lines: Vec<String>) -> PyResult<()> {
+        if player > 1 {
+            return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
+                "Player index must be 0 or 1",
+            ));
+        }
+        self.state.hands[player] = parse_card_lines(&card_lines)?;
+        Ok(())
+    }
+
+    /// Replace what remains of a player's deck, in order.
+    fn set_deck(&mut self, player: usize, card_lines: Vec<String>) -> PyResult<()> {
+        if player > 1 {
+            return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
+                "Player index must be 0 or 1",
+            ));
+        }
+        self.state.decks[player].cards = parse_card_lines(&card_lines)?;
+        Ok(())
+    }
+
+    fn set_discard_pile(&mut self, player: usize, card_lines: Vec<String>) -> PyResult<()> {
+        if player > 1 {
+            return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
+                "Player index must be 0 or 1",
+            ));
+        }
+        self.state.discard_piles[player] = parse_card_lines(&card_lines)?;
+        Ok(())
+    }
+
     /// Get the debug string representation of the state
     fn debug_string(&self) -> String {
         self.state.debug_string()
@@ -1023,6 +1087,75 @@ impl PyEnv {
     }
 }
 
+/// Parse decklist lines (without counts) into cards.
+fn parse_card_lines(lines: &[String]) -> PyResult<Vec<Card>> {
+    let mut cards = Vec::with_capacity(lines.len());
+    for line in lines {
+        let (_, card) = Card::from_str_with_count(&format!("1 {}", line))
+            .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+        cards.push(card);
+    }
+    Ok(cards)
+}
+
+/// Build a `PlayedCard` for placing on a board.
+///
+/// `card_line` is a decklist line without the count, e.g. `"Hoopa ex B4 103"`,
+/// reusing the same parser decks are read with rather than adding a second
+/// way to name a card.
+#[pyfunction]
+#[pyo3(signature = (card_line, damage=0, energy=None, played_this_turn=false))]
+pub fn make_played_card(
+    card_line: &str,
+    damage: u32,
+    energy: Option<Vec<String>>,
+    played_this_turn: bool,
+) -> PyResult<PyPlayedCard> {
+    let (_, card) = Card::from_str_with_count(&format!("1 {}", card_line))
+        .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+
+    // The parser keys off the set code and ignores the name, so a mismatched
+    // pair silently yields a different card - "Swablu B2 097" returned Alolan
+    // Muk. Refuse it: a wrong Pokemon on a reconstructed board produces a
+    // legal-looking position that is simply not the game being played.
+    let named = card_line
+        .rsplitn(3, ' ')
+        .nth(2)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let actual = card.get_name().to_lowercase();
+    if !named.is_empty() && named != actual {
+        return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+            "card id in {:?} is {}, not {:?} - check the set code",
+            card_line,
+            card.get_name(),
+            named
+        )));
+    }
+
+    let mut attached = Vec::new();
+    for name in energy.unwrap_or_default() {
+        let parsed = EnergyType::from_str(&name).ok_or_else(|| {
+            PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("unknown energy {:?}", name))
+        })?;
+        attached.push(parsed);
+    }
+
+    let base_hp = match &card {
+        Card::Pokemon(p) => p.hp,
+        _ => {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "only Pokemon can be placed on the board",
+            ))
+        }
+    };
+
+    Ok(PyPlayedCard {
+        played_card: PlayedCard::new(card, damage, base_hp, attached, played_this_turn, vec![]),
+    })
+}
+
 /// Get available player types
 #[pyfunction]
 pub fn get_player_types() -> HashMap<String, String> {
@@ -1054,5 +1187,6 @@ pub fn deckgym(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEnv>()?;
     m.add_function(wrap_pyfunction!(py_simulate, m)?)?;
     m.add_function(wrap_pyfunction!(get_player_types, m)?)?;
+    m.add_function(wrap_pyfunction!(make_played_card, m)?)?;
     Ok(())
 }
