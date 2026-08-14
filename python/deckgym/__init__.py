@@ -15,6 +15,7 @@ from .deckgym import (
     # are already exported under their final names.
     Action,
     Env,
+    make_played_card,
 )
 
 __all__ = [
@@ -32,4 +33,5 @@ __all__ = [
     "get_player_types",
     "Action",
     "Env",
+    "make_played_card",
 ]
