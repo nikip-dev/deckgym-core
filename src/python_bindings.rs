@@ -653,6 +653,42 @@ impl PyState {
     }
 
     /// Replace a player's hand. Lines are decklist lines without the count.
+    /// Set a player's Energy Zone: what they may attach now, and the preview
+    /// of what comes next. `None` clears a slot.
+    ///
+    /// Needed to reconstruct a position rather than deal one. `State::initialize`
+    /// gives the starting player an empty `current` slot, which is right on turn
+    /// one and wrong on every turn after it: a rebuilt mid-game board inherits
+    /// that empty slot and can never attach energy, so every line the search
+    /// explores is one where the player passed their energy for the turn.
+    #[pyo3(signature = (player, current=None, next=None))]
+    fn set_energy_zone(
+        &mut self,
+        player: usize,
+        current: Option<String>,
+        next: Option<String>,
+    ) -> PyResult<()> {
+        if player > 1 {
+            return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
+                "Player index must be 0 or 1",
+            ));
+        }
+        let parse = |name: Option<String>| -> PyResult<Option<EnergyType>> {
+            match name {
+                None => Ok(None),
+                Some(text) => EnergyType::from_str(&text).map(Some).ok_or_else(|| {
+                    PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "unknown energy {:?}",
+                        text
+                    ))
+                }),
+            }
+        };
+        self.state.energy_zone[player].current = parse(current)?;
+        self.state.energy_zone[player].next = parse(next)?;
+        Ok(())
+    }
+
     fn set_hand(&mut self, player: usize, card_lines: Vec<String>) -> PyResult<()> {
         if player > 1 {
             return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(

@@ -1677,6 +1677,18 @@ fn also_choice_bench_damage(
             }
         })
         .collect();
+
+    // With no bench to splash onto there is nothing to choose, and the active
+    // damage is bundled inside each choice — so an empty `choices` silently
+    // dropped the whole attack, main damage included. Hoopa ex's Shadow Bullet
+    // against a benchless opponent did nothing at all.
+    //
+    // `conditional_bench_damage_attack` below already handles the same case
+    // this way; this one was missed.
+    if choices.is_empty() {
+        return active_damage_doutcome(active_damage);
+    }
+
     AttackOutcomes::single_effect(move |_, state, action| {
         if !choices.is_empty() {
             state
