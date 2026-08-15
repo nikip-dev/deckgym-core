@@ -155,7 +155,16 @@ fn can_use_ability_by_mechanic(
         AbilityMechanic::RemoveRandomSpecialConditionFromActive => {
             can_use_remove_random_special_condition_from_active(state, card)
         }
-        AbilityMechanic::HealActiveYourPokemon { .. } => !card.ability_used,
+        // Healing an undamaged Pokemon does nothing, and the game greys the
+        // ability out rather than offering it. Without the damage check this
+        // generates a no-op action every turn: a search spends visits ranking
+        // it, and an advisor recommends "use Indeedee ex's ability" on a board
+        // where the button cannot be pressed.
+        //
+        // `HealOneYourPokemon` above already gates on the same condition.
+        AbilityMechanic::HealActiveYourPokemon { .. } => {
+            !card.ability_used && state.get_active(state.current_player).is_damaged()
+        }
         AbilityMechanic::SwitchOutOpponentActiveToBench { require_active } => {
             let opponent = (state.current_player + 1) % 2;
             !card.ability_used
