@@ -17,7 +17,10 @@ pub(crate) fn can_retreat(state: &State) -> bool {
     // Check if active card is a Fossil (Fossils can never retreat)
     let is_fossil = active.is_fossil();
 
-    !state.has_retreated && !has_no_retreat_effect && !is_fossil
+    // Asleep and Paralyzed both prevent retreating, the same as attacking.
+    let is_immobilised = active.is_asleep() || active.is_paralyzed();
+
+    !state.has_retreated && !has_no_retreat_effect && !is_fossil && !is_immobilised
 }
 
 pub(crate) fn get_retreat_cost(state: &State, card: &PlayedCard) -> Vec<EnergyType> {
