@@ -632,6 +632,11 @@ impl PyState {
             player_0.into_iter().map(|c| c.played_card).collect(),
             player_1.into_iter().map(|c| c.played_card).collect(),
         );
+        // The Stadium bonus is derived from the board, so replacing the board
+        // invalidates it. Refreshing here means the two setters commute and a
+        // caller cannot get a Basic with a stale +20 by calling them in the
+        // wrong order.
+        self.state.refresh_starting_plains_bonus_all();
     }
 
     fn set_points(&mut self, player_0: u8, player_1: u8) {
@@ -653,6 +658,38 @@ impl PyState {
     }
 
     /// Replace a player's hand. Lines are decklist lines without the count.
+    /// Put a Stadium into play, or clear it with `None`.
+    ///
+    /// Needed because a Stadium changes what the board *means*, not just what
+    /// is legal: Starting Plains gives every Basic +20 HP, so a reconstructed
+    /// board without it disagrees with the screen about how much damage
+    /// everything has taken. The per-Pokemon bonus is recalculated here rather
+    /// than left to the caller, since it is derived state.
+    #[pyo3(signature = (card_line=None, owner=None))]
+    fn set_stadium(&mut self, card_line: Option<&str>, owner: Option<usize>) -> PyResult<()> {
+        if let Some(player) = owner {
+            if player > 1 {
+                return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
+                    "Player index must be 0 or 1",
+                ));
+            }
+        }
+        match card_line {
+            None => {
+                self.state.active_stadium = None;
+                self.state.active_stadium_owner = None;
+            }
+            Some(line) => {
+                let (_, card) = Card::from_str_with_count(&format!("1 {}", line))
+                    .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+                self.state.active_stadium = Some(card);
+                self.state.active_stadium_owner = owner;
+            }
+        }
+        self.state.refresh_starting_plains_bonus_all();
+        Ok(())
+    }
+
     /// Set a player's Energy Zone: what they may attach now, and the preview
     /// of what comes next. `None` clears a slot.
     ///
