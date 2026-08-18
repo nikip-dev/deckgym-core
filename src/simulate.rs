@@ -189,7 +189,7 @@ impl Simulation {
             .and_then(|cbs| cbs.on_game_complete.as_ref());
 
         // Closure to run a single simulation
-        let run_single_simulation = |_| {
+        let run_single_simulation = |sim_idx: u32| {
             // Make a thread-local event handler for this simulation
             let mut event_handler = CompositeSimulationEventHandler::new(
                 self.handler_factories
@@ -207,7 +207,12 @@ impl Simulation {
                     self.player_codes.clone(),
                 )
             };
-            let seed = self.seed.unwrap_or(rand::random::<u64>());
+            // Derive a distinct, reproducible seed per game. Reusing the literal seed
+            // for every game would replay one identical game N times.
+            let seed = self
+                .seed
+                .map(|s| s.wrapping_add(u64::from(sim_idx)))
+                .unwrap_or_else(rand::random::<u64>);
             let game_id = Uuid::new_v4();
             event_handler.on_game_start(game_id);
 
