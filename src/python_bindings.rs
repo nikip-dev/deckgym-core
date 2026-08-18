@@ -726,6 +726,22 @@ impl PyState {
         Ok(())
     }
 
+    /// Spend the player-to-move's one-Supporter-per-turn allowance, or hand it
+    /// back. Mirrors the `has_played_support` getter above.
+    ///
+    /// Needed to reconstruct a position rather than deal one, for the same
+    /// reason as `set_energy_zone`. This is a turn flag: `State::new` starts it
+    /// false, playing a Supporter sets it, and `end_turn_maintenance` clears
+    /// it. A board rebuilt mid-turn from observation therefore always claims
+    /// the Supporter is still available, so `can_play_support` keeps saying yes
+    /// and `generate_possible_trainer_actions` keeps offering Cyrus after
+    /// Research was already played. Without this the caller has to censor the
+    /// hand instead, which puts a rule outside the legal-action generator and
+    /// only works for as long as the caller's view of the hand is current.
+    fn set_has_played_support(&mut self, played: bool) {
+        self.state.has_played_support = played;
+    }
+
     fn set_hand(&mut self, player: usize, card_lines: Vec<String>) -> PyResult<()> {
         if player > 1 {
             return Err(PyErr::new::<pyo3::exceptions::PyIndexError, _>(
