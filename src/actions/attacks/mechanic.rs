@@ -388,6 +388,9 @@ pub enum Mechanic {
     CoinFlipSetOpponentHpTo {
         hp: u32,
     },
+    /// Mime Jr.'s Mime-y Shuffle: shuffle your hand into your deck, then draw a card for each
+    /// card in your opponent's hand. The attack counterpart of the Copycat Supporter.
+    ShuffleOwnHandDrawPerOpponentHandCard,
     SelfDiscardAllEnergy,
     SelfDiscardAllTypeEnergy {
         energy_type: EnergyType,

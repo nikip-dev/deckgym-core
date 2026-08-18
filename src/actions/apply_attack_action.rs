@@ -518,6 +518,9 @@ fn forecast_effect_attack_by_mechanic(
             draw_per_pokemon_with_name_attack(state, attack.fixed_damage, name)
         }
         Mechanic::CoinFlipSetOpponentHpTo { hp } => coin_flip_set_opponent_hp(*hp),
+        Mechanic::ShuffleOwnHandDrawPerOpponentHandCard => {
+            shuffle_own_hand_draw_per_opponent_hand_card(attack.fixed_damage)
+        }
         Mechanic::SelfDiscardAllEnergy => damage_and_discard_all_energy(attack.fixed_damage),
         Mechanic::SelfDiscardAllTypeEnergy { energy_type } => {
             discard_all_energy_of_type_attack(attack.fixed_damage, *energy_type)
@@ -2280,6 +2283,27 @@ fn draw_and_damage_outcome(damage: u32, amount: u8) -> AttackOutcomes {
         state
             .move_generation_stack
             .push((action.actor, vec![SimpleAction::DrawCard { amount }]));
+    })
+}
+
+/// Mime Jr.'s Mime-y Shuffle: shuffle your hand into your deck, then draw a card for each card
+/// in your opponent's hand. Mirrors `copycat_effect` in `apply_trainer_action.rs`.
+fn shuffle_own_hand_draw_per_opponent_hand_card(damage: u32) -> AttackOutcomes {
+    active_damage_effect_doutcome(damage, move |rng, state, action| {
+        let player = action.actor;
+        let opponent = (player + 1) % 2;
+
+        // Count the opponent's hand before touching our own.
+        let opponent_hand_size = state.hands[opponent].len();
+
+        // Shuffle our hand into our deck.
+        state.decks[player].cards.append(&mut state.hands[player]);
+        state.decks[player].shuffle(false, rng);
+
+        // Draw a card for each card in the opponent's hand.
+        for _ in 0..opponent_hand_size {
+            state.maybe_draw_card(player);
+        }
     })
 }
 
