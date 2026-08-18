@@ -194,6 +194,14 @@ pub enum Mechanic {
         effect: CardEffect,
         duration: u8,
     },
+    /// Gouging Fire's Scorching Interruption: "Discard 2 Energy from this Pokémon" names no
+    /// type, so `count` random attached Energy are discarded (best effort), then the
+    /// `CardEffect` applies to the attacker itself.
+    SelfDiscardEnergyCountAndCardEffect {
+        count: usize,
+        effect: CardEffect,
+        duration: u8,
+    },
     ExtraDamageIfExtraEnergy {
         required_extra_energy: Vec<EnergyType>,
         extra_damage: u32,

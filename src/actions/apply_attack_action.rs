@@ -451,6 +451,16 @@ fn forecast_effect_attack_by_mechanic(
             effect.clone(),
             *duration,
         ),
+        Mechanic::SelfDiscardEnergyCountAndCardEffect {
+            count,
+            effect,
+            duration,
+        } => self_discard_energy_count_and_card_effect(
+            attack.fixed_damage,
+            *count,
+            effect.clone(),
+            *duration,
+        ),
         Mechanic::ExtraDamageIfExtraEnergy {
             required_extra_energy,
             extra_damage,
@@ -2048,6 +2058,33 @@ fn discard_requested_energy_from_active_best_effort(
 fn self_energy_discard_attack(fixed_damage: u32, to_discard: Vec<EnergyType>) -> AttackOutcomes {
     active_damage_effect_doutcome(fixed_damage, move |_, state, action| {
         discard_requested_energy_from_active_best_effort(state, action.actor, &to_discard);
+    })
+}
+
+/// Gouging Fire's Scorching Interruption: the discard names no Energy type, so `count` random
+/// attached Energy leave the attacker (best effort), then `effect` applies to the attacker.
+fn self_discard_energy_count_and_card_effect(
+    fixed_damage: u32,
+    count: usize,
+    effect: CardEffect,
+    duration: u8,
+) -> AttackOutcomes {
+    active_damage_effect_doutcome(fixed_damage, move |rng, state, action| {
+        let mut to_discard = Vec::new();
+        let mut remaining = state.get_active(action.actor).attached_energy.clone();
+        for _ in 0..count {
+            if remaining.is_empty() {
+                break;
+            }
+            let rand_idx = rng.gen_range(0..remaining.len());
+            to_discard.push(remaining.swap_remove(rand_idx));
+        }
+        if !to_discard.is_empty() {
+            state.discard_from_active(action.actor, &to_discard);
+        }
+        state
+            .get_active_mut(action.actor)
+            .add_effect(effect.clone(), duration);
     })
 }
 

@@ -114,6 +114,14 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         },
     );
     map.insert(
+        "Discard 2 Energy from this Pokémon. During your opponent's next turn, this Pokémon takes -30 damage from attacks.",
+        Mechanic::SelfDiscardEnergyCountAndCardEffect {
+            count: 2,
+            effect: CardEffect::ReducedDamage { amount: 30 },
+            duration: 1,
+        },
+    );
+    map.insert(
         "Discard 2 [P] Energy from this Pokémon.",
         Mechanic::SelfDiscardEnergy {
             energies: vec![EnergyType::Psychic, EnergyType::Psychic],

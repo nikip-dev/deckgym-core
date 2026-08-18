@@ -8,3 +8,5 @@ mod confusion_test;
 mod mimey_shuffle_test;
 #[path = "mechanics/retreat_test.rs"]
 mod retreat_test;
+#[path = "mechanics/scorching_interruption_test.rs"]
+mod scorching_interruption_test;
