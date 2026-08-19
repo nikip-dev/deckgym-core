@@ -14,7 +14,7 @@ use crate::{
     deck::Deck,
     game::Game,
     models::{Ability, Attack, Card, EnergyType, PlayedCard, StatusCondition},
-    players::{create_players, fill_code_array, parse_player_code},
+    players::{create_players, fill_code_array, get_player, parse_player_code},
     state::{GameOutcome, State},
 };
 
@@ -1120,6 +1120,60 @@ impl PyEnv {
 
     fn apply(&mut self, action: &PyAction) {
         apply_action(&mut self.rng, &mut self.state, &action.action);
+    }
+
+    /// Ask one of the engine's own players what it would do from the current
+    /// position, without handing control of the env over to it.
+    ///
+    /// `PyEnv` deliberately has no decision hook of its own (see the type
+    /// doc comment above) — every action is chosen externally — which made
+    /// "our search vs the engine's own e3" inexpressible: there was no seat
+    /// for anything but an external caller. This is that seat, added rather
+    /// than routed through `Game`/`Player`, so it stays true to why `PyEnv`
+    /// skips them in the first place.
+    ///
+    /// `code` is the same player-code syntax the CLI and `py_simulate`
+    /// already accept ("r", "e3", "aa", ...), parsed with the same
+    /// `parse_player_code`. The player is bound to whichever of
+    /// `deck_a_path`/`deck_b_path` belongs to the player actually on turn —
+    /// `PyEnv::new`'s convention is seat 0 = deck_a, seat 1 = deck_b, and
+    /// `legal_actions`'s `actor` is that same seat.
+    ///
+    /// Constructing the player fresh on every call is fine: `ExpectiMiniMaxPlayer`
+    /// replans from scratch per decision regardless, and the cost is trivial
+    /// next to the search this is being compared against.
+    ///
+    /// Returns the chosen action's index into the exact ordering
+    /// `legal_actions` would hand back for this same position — not the
+    /// action itself, a `PyAction` cannot outlive the `Vec` it is cloned
+    /// from without a second binding — so a caller re-reads `legal_actions()`
+    /// and indexes into it. The two calls see the same state, and
+    /// `generate_possible_actions` is a pure function of `&State`, so the
+    /// ordering matches.
+    ///
+    /// Uses the env's own RNG, like `apply`, so a run seeded once stays
+    /// reproducible end to end rather than drawing from an unseeded source
+    /// only reachable through this one method.
+    fn decide_with(&mut self, code: &str, deck_a_path: &str, deck_b_path: &str) -> PyResult<usize> {
+        let (actor, actions) = self.state.generate_possible_actions();
+        if actions.is_empty() {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "no legal actions: the game is over",
+            ));
+        }
+        let player_code =
+            parse_player_code(code).map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+        let deck_path = if actor == 0 { deck_a_path } else { deck_b_path };
+        let deck = Deck::from_file(deck_path).map_err(|e| {
+            PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to load deck: {}", e))
+        })?;
+        let mut player = get_player(deck, &player_code);
+        let chosen = player.decision_fn(&mut self.rng, &self.state, &actions);
+        actions.iter().position(|a| *a == chosen).ok_or_else(|| {
+            PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "player returned an action outside its own possible_actions",
+            )
+        })
     }
 
     fn is_over(&self) -> bool {

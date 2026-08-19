@@ -106,7 +106,14 @@ pub fn create_players(
     vec![player_a, player_b]
 }
 
-fn get_player(deck: Deck, player: &PlayerCode) -> Box<dyn Player> {
+/// Build a single player from a deck and a code.
+///
+/// `pub(crate)` rather than `pub` — only in-crate callers need it directly.
+/// `create_players` (below) is the usual entry point, building both sides
+/// at once for a `Game`; `PyEnv::decide_with` (`python_bindings.rs`) needs
+/// exactly one player bound to whichever seat is on turn, without a second
+/// deck to hand `create_players` for the side it will never construct.
+pub(crate) fn get_player(deck: Deck, player: &PlayerCode) -> Box<dyn Player> {
     match player {
         PlayerCode::AA => Box::new(AttachAttackPlayer { deck }),
         PlayerCode::ET => Box::new(EndTurnPlayer { deck }),
