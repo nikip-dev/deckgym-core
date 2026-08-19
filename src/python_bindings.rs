@@ -296,6 +296,30 @@ impl PyPlayedCard {
         self.played_card.attached_tool.as_ref().map(|c| c.get_id())
     }
 
+    /// The card ids of the Pokemon this one evolved from, oldest (its Basic)
+    /// first, most recent previous stage last — the same order
+    /// `PlayedCard::cards_behind` stores them in (`apply_evolve` appends the
+    /// stage just evolved from to whatever was already behind it). Order
+    /// matters: rules code reads `.last()` to mean "what this evolved from
+    /// most recently" (`extra_damage_if_evolved_from_this_turn_attack`).
+    /// Empty for a Pokemon that has never evolved on this board, whether
+    /// it's a Basic or was placed directly as an already-evolved stage.
+    ///
+    /// Without this getter `DeckgymHandle.position()` can only see the
+    /// current form of an evolved Pokemon, so its deck-remaining
+    /// reconciliation comes up short by every pre-evolution buried in a
+    /// stack and refuses the whole position. Additive for the same reason
+    /// `tool` above is: a board with no evolutions in play keeps working on
+    /// an older binding exactly as it does today.
+    #[getter]
+    fn cards_behind(&self) -> Vec<String> {
+        self.played_card
+            .cards_behind
+            .iter()
+            .map(|c| c.get_id())
+            .collect()
+    }
+
     #[getter]
     fn name(&self) -> String {
         self.played_card.get_name()
@@ -1273,6 +1297,7 @@ fn parse_card_lines(lines: &[String]) -> PyResult<Vec<Card>> {
     burned=false,
     confused=false,
     tool=None,
+    cards_behind=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn make_played_card(
@@ -1286,6 +1311,7 @@ pub fn make_played_card(
     burned: bool,
     confused: bool,
     tool: Option<String>,
+    cards_behind: Option<Vec<String>>,
 ) -> PyResult<PyPlayedCard> {
     let (_, card) = Card::from_str_with_count(&format!("1 {}", card_line))
         .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
@@ -1350,6 +1376,31 @@ pub fn make_played_card(
         }
     };
 
+    // `cards_behind` restores the pre-evolution stack sitting under this
+    // card, oldest (the Basic) first — the same order `PlayedCard` itself
+    // maintains (`apply_evolve` in apply_action.rs) and that `.cards_behind`
+    // on `PyPlayedCard` reads back out. Bare card ids like `tool` above, not
+    // "name id" lines: there is no caller-supplied name to check them
+    // against, only whether the id resolves at all and names a Pokemon —
+    // KO, retreat-to-hand, and shuffle-into-deck all discard/move this whole
+    // stack together with the current form (state/mod.rs::discard_from_play,
+    // apply_action.rs's return/shuffle handlers), so restoring it wrong
+    // would misreconstruct more than a card count.
+    let mut restored_cards_behind = Vec::new();
+    for id in cards_behind.unwrap_or_default() {
+        let (_, behind_card) = Card::from_str_with_count(&format!("1 {}", id))
+            .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+        match &behind_card {
+            Card::Pokemon(_) => restored_cards_behind.push(behind_card),
+            _ => {
+                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                    "{:?} in cards_behind is not a Pokemon card",
+                    id
+                )))
+            }
+        }
+    }
+
     // Special Conditions change what is *legal*, not just what is good: an
     // asleep or paralyzed Pokemon cannot attack or retreat. A reconstructed
     // board that drops them offers moves the game will refuse.
@@ -1357,8 +1408,14 @@ pub fn make_played_card(
     // Set raw rather than through `State::apply_status_condition`, which checks
     // immunity: this is describing a condition the board is already showing,
     // not applying a new one, and the game has already had its say.
-    let mut played_card =
-        PlayedCard::new(card, damage, base_hp, attached, played_this_turn, vec![]);
+    let mut played_card = PlayedCard::new(
+        card,
+        damage,
+        base_hp,
+        attached,
+        played_this_turn,
+        restored_cards_behind,
+    );
     played_card.attached_tool = attached_tool;
     for (wanted, status) in [
         (asleep, StatusCondition::Asleep),
