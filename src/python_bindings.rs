@@ -13,7 +13,7 @@ use crate::{
     actions::{apply_action, Action},
     deck::Deck,
     game::Game,
-    models::{Ability, Attack, Card, EnergyType, PlayedCard, StatusCondition},
+    models::{Ability, Attack, Card, EnergyType, PlayedCard, StatusCondition, TrainerType},
     players::{create_players, fill_code_array, get_player, parse_player_code},
     state::{GameOutcome, State},
 };
@@ -279,6 +279,21 @@ impl PyPlayedCard {
     #[getter]
     fn has_tool_attached(&self) -> bool {
         self.played_card.has_tool_attached()
+    }
+
+    /// The attached Tool's card id (e.g. `"P-A 001"`), or `None` if this
+    /// Pokemon holds none.
+    ///
+    /// `has_tool_attached` above is boolean-only, which is exactly the gap
+    /// `DeckgymHandle.position()` could not work around: a board holding a
+    /// Tool could be *detected* but not *represented*, so it was refused
+    /// outright rather than reconstructed with the Tool silently dropped.
+    /// This getter is additive precisely so that refusal (still correct on
+    /// an older build without it) becomes optional once the caller can read
+    /// what is actually attached.
+    #[getter]
+    fn tool(&self) -> Option<String> {
+        self.played_card.attached_tool.as_ref().map(|c| c.get_id())
     }
 
     #[getter]
@@ -1257,6 +1272,7 @@ fn parse_card_lines(lines: &[String]) -> PyResult<Vec<Card>> {
     poisoned=false,
     burned=false,
     confused=false,
+    tool=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn make_played_card(
@@ -1269,6 +1285,7 @@ pub fn make_played_card(
     poisoned: bool,
     burned: bool,
     confused: bool,
+    tool: Option<String>,
 ) -> PyResult<PyPlayedCard> {
     let (_, card) = Card::from_str_with_count(&format!("1 {}", card_line))
         .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
@@ -1301,6 +1318,29 @@ pub fn make_played_card(
         attached.push(parsed);
     }
 
+    // `tool` is a bare card id (e.g. "P-A 001"), not a "name id" line like
+    // `card_line` above: `Card::from_str_with_count` only ever reads the
+    // last two whitespace-separated tokens, so the name-match guard above
+    // exists purely as a caller-facing typo check, not because the lookup
+    // needs it. A Tool has no such caller-supplied name to check against
+    // here, so the guard is just: is it actually a Tool.
+    let attached_tool = match tool {
+        None => None,
+        Some(id) => {
+            let (_, tool_card) = Card::from_str_with_count(&format!("1 {}", id))
+                .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
+            match &tool_card {
+                Card::Trainer(t) if t.trainer_card_type == TrainerType::Tool => Some(tool_card),
+                _ => {
+                    return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                        "{:?} is not a Tool card",
+                        id
+                    )))
+                }
+            }
+        }
+    };
+
     let base_hp = match &card {
         Card::Pokemon(p) => p.hp,
         _ => {
@@ -1319,6 +1359,7 @@ pub fn make_played_card(
     // not applying a new one, and the game has already had its say.
     let mut played_card =
         PlayedCard::new(card, damage, base_hp, attached, played_this_turn, vec![]);
+    played_card.attached_tool = attached_tool;
     for (wanted, status) in [
         (asleep, StatusCondition::Asleep),
         (paralyzed, StatusCondition::Paralyzed),
