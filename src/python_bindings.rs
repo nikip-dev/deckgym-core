@@ -499,6 +499,34 @@ impl PyState {
         self.state.has_retreated
     }
 
+    /// The card id of the Stadium currently in play (e.g. `"B2 154"`), or
+    /// `None` if no Stadium is out.
+    ///
+    /// Ground truth for `DeckgymHandle.position()`'s deck-remaining
+    /// reconciliation, which previously had to *guess* a Stadium's owner
+    /// from a Basic's boosted HP plus which decklists could run it
+    /// (`_guess_stadium_owner` in client.py). That heuristic cannot
+    /// disambiguate a mirror match where both decks run the same Stadium —
+    /// exactly `decks/hoopaxabsol.txt` vs itself, which runs one Starting
+    /// Plains per side — so it silently dropped the card from `seen` for
+    /// *both* seats and permanently under-counted whichever one actually
+    /// played it, for the rest of the game. `State` already carries this
+    /// exactly: `wrap_with_common_logic` (apply_action_helpers.rs) calls
+    /// `set_active_stadium_for_player(action.actor, ..)` whenever a Stadium
+    /// is played through the ordinary action path. There was simply no
+    /// getter for it.
+    #[getter]
+    fn active_stadium(&self) -> Option<String> {
+        self.state.active_stadium.as_ref().map(|c| c.get_id())
+    }
+
+    /// Which seat played the Stadium `active_stadium` names. `None` exactly
+    /// when `active_stadium` is `None`.
+    #[getter]
+    fn active_stadium_owner(&self) -> Option<usize> {
+        self.state.active_stadium_owner
+    }
+
     fn is_game_over(&self) -> bool {
         self.state.is_game_over()
     }
@@ -779,6 +807,25 @@ impl PyState {
     /// only works for as long as the caller's view of the hand is current.
     fn set_has_played_support(&mut self, played: bool) {
         self.state.has_played_support = played;
+    }
+
+    /// Spend the current player's once-per-turn retreat, or hand it back.
+    /// Mirrors the `has_retreated` getter above, the same way
+    /// `set_has_played_support` mirrors `has_played_support`.
+    ///
+    /// Needed for the identical reason: `hooks/retreat.rs::can_retreat` gates
+    /// on `!state.has_retreated`, a turn flag `State::new` starts false and
+    /// `Retreat` sets (`apply_action.rs`), reset every turn in
+    /// `reset_turn_states`. A board reconstructed mid-turn from a `Position`
+    /// therefore always claimed the retreat was still available, so a
+    /// determinized world would happily retreat a Pokemon the real game had
+    /// already retreated this turn — exactly the kind of move
+    /// `ptcgp/eval/arena.py::_translate` then found nowhere in the real
+    /// legal actions, one of the two turn flags (with per-Pokemon
+    /// `ability_used` on `make_played_card` below) `Position` was missing
+    /// alongside `has_played_support`.
+    fn set_has_retreated(&mut self, retreated: bool) {
+        self.state.has_retreated = retreated;
     }
 
     fn set_hand(&mut self, player: usize, card_lines: Vec<String>) -> PyResult<()> {
@@ -1298,6 +1345,7 @@ fn parse_card_lines(lines: &[String]) -> PyResult<Vec<Card>> {
     confused=false,
     tool=None,
     cards_behind=None,
+    ability_used=false,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn make_played_card(
@@ -1312,6 +1360,7 @@ pub fn make_played_card(
     confused: bool,
     tool: Option<String>,
     cards_behind: Option<Vec<String>>,
+    ability_used: bool,
 ) -> PyResult<PyPlayedCard> {
     let (_, card) = Card::from_str_with_count(&format!("1 {}", card_line))
         .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
@@ -1417,6 +1466,19 @@ pub fn make_played_card(
         restored_cards_behind,
     );
     played_card.attached_tool = attached_tool;
+    // A per-turn flag on the Pokemon, not a status condition: move_generation_
+    // abilities.rs gates every `AbilityMechanic` on `!card.ability_used`, set
+    // when `UseAbility` is applied (apply_action_helpers.rs's
+    // `wrap_with_common_logic`) and cleared at the start of that Pokemon's
+    // owner's next turn (`PlayedCard`'s own turn-reset, played_card.rs).
+    // `PyPlayedCard.ability_used` has read this since `engine.lock`'s first
+    // entry; there was simply no way to set it when rebuilding a board, so
+    // a reconstructed mid-turn position always claimed a used ability was
+    // fresh and a search could pick `UseAbility` for a Pokemon that had
+    // already used it this turn -- one of the two turn flags (with the
+    // state-level `has_retreated` above) `Position` was missing alongside
+    // `has_played_support`.
+    played_card.ability_used = ability_used;
     for (wanted, status) in [
         (asleep, StatusCondition::Asleep),
         (paralyzed, StatusCondition::Paralyzed),
