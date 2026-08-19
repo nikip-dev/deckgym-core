@@ -825,9 +825,15 @@ pub fn py_simulate(
     // Run simulations
     let mut wins_per_deck = [0u32, 0u32, 0u32]; // [player_a, player_b, ties]
 
-    for _ in 0..num_simulations {
+    for sim_idx in 0..num_simulations {
         let players = create_players(deck_a.clone(), deck_b.clone(), cli_players.clone());
-        let game_seed = seed.unwrap_or_else(rand::random::<u64>);
+        // Derive a distinct, reproducible seed per game, matching
+        // `simulate.rs`'s own loop (`seed.wrapping_add(sim_idx)`). Reusing
+        // the literal seed for every game replayed one identical game
+        // `num_simulations` times.
+        let game_seed = seed
+            .map(|s| s.wrapping_add(u64::from(sim_idx)))
+            .unwrap_or_else(rand::random::<u64>);
         let mut game = Game::new(players, game_seed);
         let outcome = game.play();
 
