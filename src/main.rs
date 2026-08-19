@@ -54,6 +54,12 @@ enum Commands {
         /// Output folder for exporting (state, action) pairs in JSON format
         #[arg(long)]
         data_output: Option<String>,
+
+        /// Output file for exporting (state, action) pairs as JSON Lines: one
+        /// compact JSON object per ply, appended to a single file, instead of one
+        /// pretty-printed file per ply. Practical for large exports.
+        #[arg(long)]
+        data_output_jsonl: Option<String>,
     },
     /// Optimize an incomplete deck against enemy decks
     Optimize {
@@ -105,6 +111,7 @@ fn simulate_against_folder(
     let players = sim_config.players;
     let seed = sim_config.seed;
     let data_output = sim_config.data_output;
+    let data_output_jsonl = sim_config.data_output_jsonl;
     let parallel = parallel_config.enabled;
     let num_threads = parallel_config.num_threads;
 
@@ -186,6 +193,7 @@ fn simulate_against_folder(
                 players: players.clone(),
                 seed,
                 data_output: data_output.clone(),
+                data_output_jsonl: data_output_jsonl.clone(),
             },
             ParallelConfig {
                 enabled: parallel,
@@ -214,6 +222,7 @@ fn main() {
             threads,
             verbose,
             data_output,
+            data_output_jsonl,
         } => {
             initialize_logger(verbose);
 
@@ -230,6 +239,7 @@ fn main() {
                         players,
                         seed,
                         data_output,
+                        data_output_jsonl,
                     },
                     ParallelConfig {
                         enabled: parallel,
@@ -245,6 +255,7 @@ fn main() {
                         players,
                         seed,
                         data_output,
+                        data_output_jsonl,
                     },
                     ParallelConfig {
                         enabled: parallel,
@@ -273,6 +284,7 @@ fn main() {
                 players,
                 seed,
                 data_output: None,
+                data_output_jsonl: None,
             };
             let parallel_config = ParallelConfig {
                 enabled: parallel,

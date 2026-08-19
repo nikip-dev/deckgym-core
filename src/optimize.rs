@@ -35,6 +35,9 @@ pub struct SimulationConfig {
     pub players: Option<Vec<PlayerCode>>,
     pub seed: Option<u64>,
     pub data_output: Option<String>,
+    /// Output path for the JSONL alternative to `data_output`: one compact JSON
+    /// line per ply in a single file, instead of one pretty-printed file per ply.
+    pub data_output_jsonl: Option<String>,
 }
 
 /// Configuration for parallelism
@@ -529,6 +532,7 @@ mod tests {
             players: Some(vec![PlayerCode::R, PlayerCode::R]),
             seed: None,
             data_output: None,
+            data_output_jsonl: None,
         };
         let parallel_config = ParallelConfig {
             enabled: false,

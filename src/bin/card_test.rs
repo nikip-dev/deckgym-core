@@ -192,6 +192,7 @@ fn simulate_against_folder(
                 players: None,
                 seed: None,
                 data_output: None,
+                data_output_jsonl: None,
             },
             ParallelConfig {
                 enabled: false,

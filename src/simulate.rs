@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use crate::{
-    data_exporter::DataExporter,
+    data_exporter::{DataExporter, JsonlDataExporter},
     optimize::{ParallelConfig, SimulationConfig},
     players::{create_players, fill_code_array, PlayerCode},
     simulation_event_handler::{
@@ -278,6 +278,33 @@ fn register_data_exporter(simulation: Simulation, output_folder: String) -> Simu
     simulation.register_with_closure(move || Box::new(DataExporter::new(output_path.clone())))
 }
 
+/// Registers JsonlDataExporter, appending one compact JSON line per ply to a
+/// single shared file. Practical alternative to `register_data_exporter` for large
+/// exports -- see `JsonlDataExporter`'s doc comment for why one file, one shared
+/// writer, and a mutex are the right shape under rayon parallelism.
+fn register_data_exporter_jsonl(simulation: Simulation, output_path: String) -> Simulation {
+    let path = PathBuf::from(output_path);
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                panic!(
+                    "Failed to create parent folder for JSONL data output {:?}: {}",
+                    path, e
+                );
+            }
+        }
+    }
+
+    warn!("Exporting simulation data (JSONL) to: {:?}", path);
+
+    let writer = JsonlDataExporter::open(&path).unwrap_or_else(|e| {
+        panic!("Failed to open JSONL data output file {:?}: {}", path, e);
+    });
+
+    simulation.register_with_closure(move || Box::new(JsonlDataExporter::new(writer.clone())))
+}
+
 /// Functional API for running simulations
 pub fn simulate(
     deck_a_path: &str,
@@ -320,6 +347,9 @@ pub fn simulate(
     simulation = simulation.register::<StatsCollector>();
     if let Some(output_folder) = sim_config.data_output {
         simulation = register_data_exporter(simulation, output_folder);
+    }
+    if let Some(output_path) = sim_config.data_output_jsonl {
+        simulation = register_data_exporter_jsonl(simulation, output_path);
     }
 
     let pb_clone = pb.clone();
