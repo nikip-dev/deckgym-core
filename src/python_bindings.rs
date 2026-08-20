@@ -13,7 +13,7 @@ use crate::{
     actions::{apply_action, Action},
     deck::Deck,
     game::Game,
-    models::{Ability, Attack, Card, EnergyType, PlayedCard},
+    models::{Ability, Attack, Card, EnergyType, PlayedCard, StatusCondition},
     players::{create_players, fill_code_array, parse_player_code},
     state::{GameOutcome, State},
 };
@@ -1177,12 +1177,28 @@ fn parse_card_lines(lines: &[String]) -> PyResult<Vec<Card>> {
 /// reusing the same parser decks are read with rather than adding a second
 /// way to name a card.
 #[pyfunction]
-#[pyo3(signature = (card_line, damage=0, energy=None, played_this_turn=false))]
+#[pyo3(signature = (
+    card_line,
+    damage=0,
+    energy=None,
+    played_this_turn=false,
+    asleep=false,
+    paralyzed=false,
+    poisoned=false,
+    burned=false,
+    confused=false,
+))]
+#[allow(clippy::too_many_arguments)]
 pub fn make_played_card(
     card_line: &str,
     damage: u32,
     energy: Option<Vec<String>>,
     played_this_turn: bool,
+    asleep: bool,
+    paralyzed: bool,
+    poisoned: bool,
+    burned: bool,
+    confused: bool,
 ) -> PyResult<PyPlayedCard> {
     let (_, card) = Card::from_str_with_count(&format!("1 {}", card_line))
         .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
@@ -1224,9 +1240,28 @@ pub fn make_played_card(
         }
     };
 
-    Ok(PyPlayedCard {
-        played_card: PlayedCard::new(card, damage, base_hp, attached, played_this_turn, vec![]),
-    })
+    // Special Conditions change what is *legal*, not just what is good: an
+    // asleep or paralyzed Pokemon cannot attack or retreat. A reconstructed
+    // board that drops them offers moves the game will refuse.
+    //
+    // Set raw rather than through `State::apply_status_condition`, which checks
+    // immunity: this is describing a condition the board is already showing,
+    // not applying a new one, and the game has already had its say.
+    let mut played_card =
+        PlayedCard::new(card, damage, base_hp, attached, played_this_turn, vec![]);
+    for (wanted, status) in [
+        (asleep, StatusCondition::Asleep),
+        (paralyzed, StatusCondition::Paralyzed),
+        (poisoned, StatusCondition::Poisoned),
+        (burned, StatusCondition::Burned),
+        (confused, StatusCondition::Confused),
+    ] {
+        if wanted {
+            played_card.set_status_raw(status);
+        }
+    }
+
+    Ok(PyPlayedCard { played_card })
 }
 
 /// Get available player types
