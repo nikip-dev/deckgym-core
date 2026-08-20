@@ -146,6 +146,60 @@ fn test_intimidating_fang_check_does_not_panic_when_defenders_active_was_knocked
 }
 
 #[test]
+fn test_active_attack_on_bench_does_not_panic_when_opponent_active_is_empty() {
+    // Regression test for the "Defending Pokemon should be there when checking
+    // Intimidating Fang" panic found live in an ISMCTS playout on
+    // decks/hoopaxabsol.txt (Hoopa ex's Shadow Bullet: 30 damage to the active
+    // plus 20 to a benched Pokemon, bundled into one ApplyDamage). Ported from
+    // a sibling fork branch (origin/claude/fervent-davinci-gs2urp, commit
+    // 03afbab) that diagnosed and fixed the same panic; see
+    // get_intimidating_fang_reduction's own comment in hooks/core.rs.
+    //
+    // Unlike test_intimidating_fang_check_does_not_panic_when_defenders_active_
+    // was_knocked_out above (which drives the invariant through real actions
+    // and confirms it holds), this forces the invariant-violating state
+    // directly via set_state, the same way the KO already reached it live --
+    // this test exists to prove the *defensive* fix, not to reproduce the
+    // exact path that reaches it.
+    let mut game = get_test_game_with_board(
+        vec![PlayedCard::from_id(CardId::A1001Bulbasaur)],
+        vec![
+            PlayedCard::from_id(CardId::A1001Bulbasaur),
+            PlayedCard::from_id(CardId::A1001Bulbasaur),
+        ],
+    );
+
+    // Simulate the transient post-knockout state: opponent has a benched
+    // Pokemon but no Active Pokemon yet.
+    let mut state = game.get_state_clone();
+    state.in_play_pokemon[1][0] = None;
+    game.set_state(state);
+
+    // An active-attack that hits the opponent's bench should resolve without
+    // panicking even though the opponent has no Active Pokemon.
+    game.apply_action(&Action {
+        actor: 0,
+        action: SimpleAction::ApplyDamage {
+            attacking_ref: (0, 0),
+            targets: vec![(30, 1, 1)],
+            is_from_active_attack: true,
+        },
+        is_stack: false,
+    });
+
+    // With no Active Pokemon there is no Intimidating Fang reduction, so the
+    // benched Pokemon takes the full 30 damage (Bulbasaur: 70 HP -> 40 HP).
+    let state = game.get_state_clone();
+    assert_eq!(
+        state.in_play_pokemon[1][1]
+            .as_ref()
+            .expect("Benched Pokemon should still be in play")
+            .get_remaining_hp(),
+        40
+    );
+}
+
+#[test]
 fn test_eevee_boosted_evolution_allows_first_turn_evolution_while_active() {
     let mut game = get_initialized_game_with_board(
         0,

@@ -619,15 +619,26 @@ fn get_intimidating_fang_reduction(
         return 0;
     }
 
-    // Invariant: the defending player always has an active Pokemon while any other
-    // action can be processed. If a knockout empties the active spot,
-    // `trigger_promotion_or_declare_winner` immediately queues an `Activate` choice
-    // at the top of `move_generation_stack` (or ends the game), which
-    // `generate_possible_actions` short-circuits to. So no further action - including
-    // this `ApplyDamage` - can run until the active spot is refilled (or the game ends).
-    let defenders_active = state.in_play_pokemon[target_player][0]
-        .as_ref()
-        .expect("Defending Pokemon should be there when checking Intimidating Fang");
+    // The defender's Active slot can be momentarily empty here, despite the
+    // engine's own invariant that a knockout immediately queues a forced
+    // `Activate` before any other action runs (see `handle_knockouts` /
+    // `trigger_promotion_or_declare_winner`): confirmed live, this panicked
+    // mid-ISMCTS-playout on `decks/hoopaxabsol.txt` (Hoopa ex's Shadow
+    // Bullet, a bench-targeting active attack bundling 30 main + 20 bench
+    // damage into one `ApplyDamage`) with exactly this message. A sibling
+    // fork branch (`origin/claude/fervent-davinci-gs2urp`, commit 03afbab)
+    // diagnosed and fixed the same panic for the general case of a
+    // bench-targeting attack's damage resolving through a deferred
+    // `ApplyDamage` while the defender's Active is transiently unset; this
+    // is the same fix, ported to this function's current shape (it has
+    // since moved from matching `AbilityMechanic` directly to
+    // `get_effective_card_effects()`). Whatever the exact sequence, the
+    // resolution is the same either way: no Active Pokemon means no
+    // possible Intimidating Fang holder, so a missing one is zero
+    // reduction, not a broken invariant worth crashing the process over.
+    let Some(defenders_active) = state.in_play_pokemon[target_player][0].as_ref() else {
+        return 0;
+    };
     // Reads the unified effect list: Intimidating Fang (a passive ability) presents as a
     // `ReduceOpponentActiveDamage` effect on the Active defender.
     defenders_active
