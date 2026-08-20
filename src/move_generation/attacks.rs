@@ -15,6 +15,14 @@ pub(crate) fn generate_attack_actions(state: &State) -> Vec<SimpleAction> {
             return actions;
         }
 
+        // Asleep and Paralyzed both prevent attacking. The Pokemon Checkup
+        // flips to wake a sleeper at the end of a turn, so one that fails its
+        // flip is still asleep when its controller moves — this is reachable
+        // in ordinary play, not only in a reconstructed position.
+        if active_pokemon.is_asleep() || active_pokemon.is_paralyzed() {
+            return actions;
+        }
+
         // Check if the active Pokémon has the CannotAttack effect
         let active_effects = active_pokemon.get_active_effects();
         let cannot_attack = active_effects
