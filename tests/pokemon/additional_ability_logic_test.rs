@@ -704,3 +704,57 @@ fn test_armarouge_ex_armor_reduces_damage_from_attacks() {
 
     assert_eq!(game.get_state_clone().get_active(1).get_remaining_hp(), 130);
 }
+
+#[test]
+fn test_queued_apply_damage_does_not_panic_when_the_attacker_is_gone() {
+    // Regression test for the "Attacking Pokemon should be there when modifying
+    // damage" panic at modify_damage (hooks/core.rs), found live in an
+    // uncapped ISMCTS gate run (800 it, 24 worlds, vs clone, our deck mirror)
+    // and reproduced directly here rather than by chance: a `SimpleAction::
+    // ApplyDamage` carries its `attacking_ref` baked in at generation time
+    // (`forecast_apply_damage`'s "no Guts flip" branch, apply_action.rs,
+    // applies it via `handle_damage` using exactly that captured ref), and
+    // damage queued through the move-generation stack (this function's own
+    // doc comment names "Mega Kangaskhan's second punch" as the general
+    // shape) is generated and applied in two separate steps. An attack like
+    // Hoopa ex's Dynamite Punch ("This Pokemon also does 20 damage to
+    // itself") can knock out its own attacker resolving one part of the
+    // attack; a queued damage step for the same attack then modifies damage
+    // with `attacking_ref` pointing at that now-empty slot.
+    let mut game = get_test_game_with_board(
+        vec![PlayedCard::from_id(CardId::A1001Bulbasaur)],
+        vec![PlayedCard::from_id(CardId::A1001Bulbasaur)],
+    );
+
+    // Simulate the transient post-knockout state directly, the same way
+    // test_active_attack_on_bench_does_not_panic_when_opponent_active_is_empty
+    // does above: player 0's own Active (the attacker) is gone.
+    let mut state = game.get_state_clone();
+    state.in_play_pokemon[0][0] = None;
+    game.set_state(state);
+
+    // A queued ApplyDamage naming the now-vanished attacker should resolve
+    // without panicking.
+    game.apply_action(&Action {
+        actor: 0,
+        action: SimpleAction::ApplyDamage {
+            attacking_ref: (0, 0),
+            targets: vec![(50, 1, 0)],
+            is_from_active_attack: true,
+        },
+        is_stack: true,
+    });
+
+    // The attack was already declared, so its committed raw damage (50)
+    // still lands -- modify_damage skips only the attacker-dependent
+    // modifiers it can no longer compute, it does not drop the step.
+    // Bulbasaur: 70 HP -> 20 HP.
+    let state = game.get_state_clone();
+    assert_eq!(
+        state.in_play_pokemon[1][0]
+            .as_ref()
+            .expect("Defender should still be in play")
+            .get_remaining_hp(),
+        20
+    );
+}

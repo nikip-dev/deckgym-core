@@ -1052,9 +1052,33 @@ pub(crate) fn modify_damage(
         return base_damage;
     }
 
-    let attacking_pokemon = state.in_play_pokemon[attacking_player][attacking_idx]
-        .as_ref()
-        .expect("Attacking Pokemon should be there when modifying damage");
+    // The attacker can be gone here: `forecast_apply_damage`'s "no Guts flip" branch
+    // (apply_action.rs) applies a `SimpleAction::ApplyDamage` via `handle_damage` with the
+    // `attacking_ref` baked into that action at generation time -- for damage queued through
+    // the move-generation stack (this function's own doc comment: "e.g. Mega Kangaskhan's
+    // second punch"), generation and application are two separate `apply()` calls, so the
+    // attacker can be knocked out in between. Reproduced directly: an attack like Hoopa ex's
+    // Dynamite Punch ("This Pokemon also does 20 damage to itself") can KO its own attacker as
+    // part of resolving the attack; a queued follow-up damage step for the same attack (or a
+    // later one) then modifies/applies damage with `attacking_ref` pointing at that now-empty
+    // slot, and this used to `.expect()` panic on the lookup.
+    //
+    // The raw `base_damage` this step carries was already committed when the attack (or this
+    // piece of it) was declared -- a multi-part attack's later hits are not retroactively
+    // cancelled by the attacker perishing to its own recoil in between them, the same way real
+    // TCG Pocket play resolves a multi-strike attack's remaining hits even if the attacker would
+    // not survive to declare a next one. What we cannot do without the attacking Pokemon on
+    // board is recompute anything *attacker*-dependent (energy-scaled bonuses, Giovanni-style
+    // boosts, attacker abilities/tools) -- everything below this point in the function reads
+    // `attacking_pokemon` for exactly that. So this skips the modification and returns the raw,
+    // committed damage unmodified, rather than dropping the step (0 damage) and erasing damage
+    // that was already declared; the receiving Pokemon's own reductions (Heavy Helmet, Steel
+    // Apron, Intimidating Fang, abilities) still would not run either way, since they too are
+    // computed further down this same function.
+    let Some(attacking_pokemon) = state.in_play_pokemon[attacking_player][attacking_idx].as_ref()
+    else {
+        return base_damage;
+    };
     let receiving_pokemon = state.in_play_pokemon[target_player][target_idx]
         .as_ref()
         .expect("Receiving Pokemon should be there when modifying damage");
