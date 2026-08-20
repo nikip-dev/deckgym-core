@@ -10,11 +10,13 @@ use deckgym::{
 #[test]
 fn test_scorching_interruption_discards_two_untyped_energy() {
     let mut game = get_test_game_with_board(
-        vec![PlayedCard::from_id(CardId::B3a054GougingFire).with_energy(vec![
-            EnergyType::Fire,
-            EnergyType::Lightning,
-            EnergyType::Lightning,
-        ])],
+        vec![
+            PlayedCard::from_id(CardId::B3a054GougingFire).with_energy(vec![
+                EnergyType::Fire,
+                EnergyType::Lightning,
+                EnergyType::Lightning,
+            ]),
+        ],
         vec![PlayedCard::from_id(CardId::B1036MegaBlazikenEx)],
     );
 
