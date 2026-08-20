@@ -471,6 +471,28 @@ pub(crate) fn handle_damage_only(
         .map(|((player, idx), damage)| (damage, player, idx))
         .collect();
 
+    // Drop a target that is no longer on the board. `targets` can legitimately
+    // name a slot that emptied out between this action being generated and
+    // applied: a bench-targeting active attack bundles its bench damage into
+    // the *same* `ApplyDamage` as its main damage (`also_choice_bench_damage`
+    // / `conditional_bench_damage_attack`), so if an earlier action already
+    // knocked out one of this action's own targets before it runs, that
+    // target's Pokemon is simply gone by the time this resolves. There is
+    // nothing to deal damage to, so this drops it rather than reaching
+    // `modify_damage`/the apply step below, both of which `.expect()` the
+    // Pokemon being there. Confirmed live: an ISMCTS playout on
+    // decks/hoopaxabsol.txt (Hoopa ex's Shadow Bullet) panicked on exactly
+    // this, at the *first* `.expect()` in the chain (`modify_damage`'s own
+    // "Receiving Pokemon should be there when modifying damage") -- see
+    // engine.lock for the follow-on fix this uncovered one layer deeper
+    // (`get_intimidating_fang_reduction`, hooks/core.rs), needed for a
+    // *surviving* target in the same action whose reduction check still
+    // reads this now-empty slot.
+    let targets: Vec<(u32, usize, usize)> = targets
+        .into_iter()
+        .filter(|(_, player, idx)| state.in_play_pokemon[*player][*idx].is_some())
+        .collect();
+
     // Modify to apply any multipliers (e.g. Oricorio, Giovanni, etc...)
     let modified_targets = targets
         .iter()
